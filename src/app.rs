@@ -1,11 +1,16 @@
+use crate::tools::{Interaction, Tool};
 use crate::ui;
 use crate::ui::dialogs::Dialog;
 use crate::ui::theme;
 use eframe::CreationContext;
 use egui::{Context, Key, KeyboardShortcut, Modifiers};
-use sideboard_core::{Document, History, Selection};
-use sideboard_renderer::TextureStore;
+use sideboard_core::{
+    Arrowhead, Command, Document, Element, FillStyle, History, MergeKey, Rgba, Selection, Style,
+    Vec2,
+};
+use sideboard_renderer::{TextureStore, encode_base64, image_info};
 use sideboard_storage::{Autosave, Repository, ThemePreference};
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -16,6 +21,14 @@ pub struct BoardSession {
     pub scope_id: Uuid,
     pub dirty: bool,
     pub last_saved: Instant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderAction {
+    Forward,
+    Backward,
+    Front,
+    Back,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +48,7 @@ pub struct Toast {
 pub struct UiState {
     pub search: String,
     pub canvas_rect: Option<egui::Rect>,
+    pub toolbar_width: f32,
     pub dialog: Dialog,
     pub show_settings: bool,
     pub show_about: bool,
@@ -51,7 +65,9 @@ pub struct SideboardApp {
     pub autosave: Autosave,
     pub show_dashboard: bool,
     pub applied_theme: Option<ThemePreference>,
-    pub clipboard: Vec<sideboard_core::Element>,
+    pub clipboard: Vec<Element>,
+    pub tool: Tool,
+    pub interaction: Interaction,
 }
 
 impl SideboardApp {
@@ -70,6 +86,8 @@ impl SideboardApp {
             show_dashboard: true,
             applied_theme: None,
             clipboard: Vec::new(),
+            tool: Tool::Select,
+            interaction: Interaction::Idle,
         };
         let mut notice = None;
         if let Some(repo) = &mut app.repo {
@@ -356,6 +374,10 @@ impl SideboardApp {
     }
 
     fn autosave_tick(&mut self, ctx: &Context) {
+        if !self.interaction.is_idle() {
+            ctx.request_repaint_after(Duration::from_millis(150));
+            return;
+        }
         if self.session.as_ref().is_some_and(|session| session.dirty) {
             ctx.request_repaint_after(Duration::from_millis(250));
             if self.autosave.due() {
@@ -383,7 +405,537 @@ impl SideboardApp {
                 self.ui.show_about = false;
             } else if self.ui.show_shortcuts {
                 self.ui.show_shortcuts = false;
+            } else if !self.interaction.is_idle() {
+                self.cancel_interaction();
+            } else if self
+                .session
+                .as_ref()
+                .is_some_and(|session| !session.selection.is_empty())
+            {
+                if let Some(session) = &mut self.session {
+                    session.selection.clear();
+                }
+            } else {
+                self.tool = Tool::Select;
             }
+        }
+
+        let modal = self.ui.dialog.is_open()
+            || self.ui.show_settings
+            || self.ui.show_about
+            || self.ui.show_shortcuts;
+        if modal || ctx.wants_keyboard_input() {
+            return;
+        }
+
+        let modifiers = ctx.input(|input| input.modifiers);
+        if !modifiers.command && !modifiers.alt {
+            for key in [
+                Key::V,
+                Key::H,
+                Key::R,
+                Key::D,
+                Key::O,
+                Key::A,
+                Key::L,
+                Key::P,
+                Key::T,
+                Key::I,
+                Key::E,
+                Key::F,
+            ] {
+                if ctx.input(|input| input.key_pressed(key)) {
+                    if let Some(tool) = Tool::from_key(key) {
+                        if !tool.planned() {
+                            self.tool = tool;
+                        }
+                    }
+                }
+            }
+        }
+
+        if ctx.input(|input| input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace)) {
+            self.delete_selection();
+        }
+
+        let undo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+        let redo_shift = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+        let redo_y = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
+        if ctx.input_mut(|input| input.consume_shortcut(&redo_shift)) {
+            self.redo(ctx);
+        } else if ctx.input_mut(|input| input.consume_shortcut(&undo)) {
+            self.undo(ctx);
+        } else if ctx.input_mut(|input| input.consume_shortcut(&redo_y)) {
+            self.redo(ctx);
+        }
+
+        let copy = KeyboardShortcut::new(Modifiers::COMMAND, Key::C);
+        let paste = KeyboardShortcut::new(Modifiers::COMMAND, Key::V);
+        let duplicate = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
+        let select_all = KeyboardShortcut::new(Modifiers::COMMAND, Key::A);
+        if ctx.input_mut(|input| input.consume_shortcut(&copy)) {
+            self.copy_selection();
+        }
+        if ctx.input_mut(|input| input.consume_shortcut(&paste)) {
+            self.paste();
+        }
+        if ctx.input_mut(|input| input.consume_shortcut(&duplicate)) {
+            self.duplicate_selection();
+        }
+        if ctx.input_mut(|input| input.consume_shortcut(&select_all)) {
+            self.select_all();
+        }
+    }
+
+    pub fn selected_elements(&self) -> Vec<Element> {
+        let Some(session) = &self.session else {
+            return Vec::new();
+        };
+        session
+            .selection
+            .iter()
+            .filter_map(|id| session.document.find(*id).cloned())
+            .collect()
+    }
+
+    pub fn selected_editable_elements(&self) -> Vec<Element> {
+        self.selected_elements()
+            .into_iter()
+            .filter(|element| !element.locked)
+            .collect()
+    }
+
+    pub fn add_elements(&mut self, elements: Vec<Element>, label: impl Into<String>) {
+        if elements.is_empty() {
+            return;
+        }
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        for element in &elements {
+            session.document.add(element.clone());
+        }
+        session.history.record(
+            Command::Add {
+                elements: elements.clone(),
+            },
+            label,
+            None,
+        );
+        session
+            .selection
+            .extend(elements.iter().map(|element| element.id));
+        self.mark_dirty();
+    }
+
+    pub fn record_replace(
+        &mut self,
+        before: Vec<Element>,
+        after: Vec<Element>,
+        label: impl Into<String>,
+        merge: Option<MergeKey>,
+    ) {
+        if before == after {
+            return;
+        }
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        session
+            .history
+            .record(Command::Replace { before, after }, label, merge);
+        self.mark_dirty();
+    }
+
+    pub fn undo(&mut self, ctx: &Context) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if session.history.undo(&mut session.document).is_none() {
+            return;
+        }
+        self.after_history(ctx);
+    }
+
+    pub fn redo(&mut self, ctx: &Context) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        if session.history.redo(&mut session.document).is_none() {
+            return;
+        }
+        self.after_history(ctx);
+    }
+
+    fn after_history(&mut self, ctx: &Context) {
+        self.interaction = Interaction::Idle;
+        if let Some(session) = &mut self.session {
+            session.selection.retain_existing(&session.document);
+            self.textures.prune(&session.document);
+        }
+        let errors = {
+            let Some(session) = &self.session else {
+                return;
+            };
+            self.textures.ensure_document_images(ctx, &session.document)
+        };
+        if let Some((_, error)) = errors.into_iter().next() {
+            self.toast_error(format!("An embedded image could not be loaded: {error}"));
+        }
+        self.mark_dirty();
+    }
+
+    pub fn delete_selection(&mut self) {
+        let mut locked_only = false;
+        let removed = {
+            let Some(session) = &mut self.session else {
+                return;
+            };
+            let ids: HashSet<Uuid> = session
+                .selection
+                .iter()
+                .filter(|id| {
+                    session
+                        .document
+                        .find(**id)
+                        .is_some_and(|element| !element.locked)
+                })
+                .copied()
+                .collect();
+            if ids.is_empty() {
+                locked_only = !session.selection.is_empty();
+                Vec::new()
+            } else {
+                let removed = session.document.remove_ids(&ids);
+                session.history.record(
+                    Command::Remove {
+                        entries: removed.clone(),
+                    },
+                    "delete",
+                    None,
+                );
+                session.selection.retain_existing(&session.document);
+                removed
+            }
+        };
+        if removed.is_empty() {
+            if locked_only {
+                self.toast_error("Locked elements can't be deleted. Unlock them first.");
+            }
+            return;
+        }
+        self.mark_dirty();
+    }
+
+    pub fn copy_selection(&mut self) {
+        let elements = self.selected_elements();
+        if elements.is_empty() {
+            return;
+        }
+        let count = elements.len();
+        self.clipboard = elements;
+        self.toast(
+            ToastKind::Info,
+            format!(
+                "Copied {count} element{}",
+                if count == 1 { "" } else { "s" }
+            ),
+        );
+    }
+
+    pub fn paste(&mut self) {
+        if self.clipboard.is_empty() {
+            return;
+        }
+        let mut group_map: HashMap<Uuid, Uuid> = HashMap::new();
+        let mut pasted = Vec::with_capacity(self.clipboard.len());
+        for element in &self.clipboard {
+            let mut clone = element.clone();
+            clone.id = Uuid::new_v4();
+            clone.translate(Vec2::new(18.0, 18.0));
+            if let Some(group) = element.group {
+                clone.group = Some(*group_map.entry(group).or_insert_with(Uuid::new_v4));
+            }
+            pasted.push(clone);
+        }
+        if let Some(session) = &mut self.session {
+            session.selection.clear();
+        }
+        self.add_elements(pasted, "paste");
+    }
+
+    pub fn duplicate_selection(&mut self) {
+        let copies = {
+            let Some(session) = &self.session else {
+                return;
+            };
+            let ids: HashSet<Uuid> = session.selection.iter().copied().collect();
+            if ids.is_empty() {
+                return;
+            }
+            let copies = session
+                .document
+                .duplicate_elements(&ids, Vec2::new(18.0, 18.0));
+            copies
+        };
+        if copies.is_empty() {
+            return;
+        }
+        if let Some(session) = &mut self.session {
+            session.selection.clear();
+        }
+        self.add_elements(copies, "duplicate");
+    }
+
+    pub fn select_all(&mut self) {
+        if let Some(session) = &mut self.session {
+            let ids = session.document.order_ids();
+            session.selection.set(ids);
+        }
+    }
+
+    pub fn lock_selection(&mut self, locked: bool) {
+        let before = self.selected_elements();
+        if before.is_empty() {
+            return;
+        }
+        let after: Vec<Element> = before
+            .iter()
+            .cloned()
+            .map(|mut element| {
+                element.locked = locked;
+                element
+            })
+            .collect();
+        if let Some(session) = &mut self.session {
+            for element in &after {
+                session.document.replace(element.clone());
+            }
+        }
+        self.record_replace(before, after, if locked { "lock" } else { "unlock" }, None);
+    }
+
+    pub fn group_selection(&mut self) {
+        let before = self.selected_elements();
+        if before.len() < 2 {
+            self.toast(ToastKind::Info, "Select at least two elements to group.");
+            return;
+        }
+        let ids: Vec<Uuid> = before.iter().map(|element| element.id).collect();
+        let grouped = {
+            let Some(session) = &mut self.session else {
+                return;
+            };
+            session.document.group(&ids).is_some()
+        };
+        if !grouped {
+            return;
+        }
+        let after = self.selected_elements();
+        self.record_replace(before, after, "group", None);
+    }
+
+    pub fn ungroup_selection(&mut self) {
+        let before = self.selected_elements();
+        if before.is_empty() {
+            return;
+        }
+        let ids: Vec<Uuid> = before.iter().map(|element| element.id).collect();
+        let changed = {
+            let Some(session) = &mut self.session else {
+                return;
+            };
+            session.document.ungroup(&ids)
+        };
+        if !changed {
+            return;
+        }
+        let after = self.selected_elements();
+        self.record_replace(before, after, "ungroup", None);
+    }
+
+    pub fn reorder_selection(&mut self, action: OrderAction) {
+        let (before, after, changed) = {
+            let Some(session) = &mut self.session else {
+                return;
+            };
+            if session.selection.is_empty() {
+                return;
+            }
+            let ids: HashSet<Uuid> = session.selection.iter().copied().collect();
+            let before = session.document.order_ids();
+            let changed = match action {
+                OrderAction::Forward => session.document.raise(&ids),
+                OrderAction::Backward => session.document.lower(&ids),
+                OrderAction::Front => session.document.bring_to_front(&ids),
+                OrderAction::Back => session.document.send_to_back(&ids),
+            };
+            let after = session.document.order_ids();
+            (before, after, changed)
+        };
+        if changed {
+            if let Some(session) = &mut self.session {
+                session
+                    .history
+                    .record(Command::Order { before, after }, "reorder", None);
+            }
+            self.mark_dirty();
+        }
+    }
+
+    pub fn style_for_tool(&self, tool: Tool) -> Style {
+        let dark = self.dark();
+        let stroke = if dark {
+            Rgba::rgb(0xe5, 0xe7, 0xeb)
+        } else {
+            Rgba::rgb(0x1e, 0x1e, 0x1e)
+        };
+        let background = if dark {
+            Rgba::rgb(0x1e, 0x3a, 0x5f)
+        } else {
+            Rgba::rgb(0xa5, 0xd8, 0xff)
+        };
+        let mut style = Style {
+            stroke,
+            background,
+            corner_radius: 12.0,
+            ..Style::default()
+        };
+        match tool {
+            Tool::Line => {
+                style.fill = FillStyle::None;
+                style.arrow_end = Arrowhead::None;
+            }
+            Tool::Arrow => {
+                style.fill = FillStyle::None;
+                style.arrow_end = Arrowhead::Triangle;
+            }
+            Tool::Freehand => {
+                style.fill = FillStyle::None;
+                style.stroke_width = 2.5;
+            }
+            Tool::Text => {
+                style = Style::text_default(20.0);
+                style.stroke = if dark {
+                    Rgba::rgb(0xe5, 0xe7, 0xeb)
+                } else {
+                    Rgba::rgb(0x1e, 0x1e, 0x1e)
+                };
+            }
+            Tool::Frame => {
+                style.fill = FillStyle::None;
+                style.background = Rgba::TRANSPARENT;
+                style.stroke = if dark {
+                    Rgba::rgb(0x9c, 0xa3, 0xaf)
+                } else {
+                    Rgba::rgb(0x6b, 0x72, 0x80)
+                };
+                style.stroke_width = 1.5;
+                style.corner_radius = 8.0;
+            }
+            Tool::Image => {
+                style.fill = FillStyle::None;
+                style.background = Rgba::TRANSPARENT;
+                style.stroke_width = 0.0;
+            }
+            _ => {}
+        }
+        style
+    }
+
+    pub fn create_text_at(&mut self, world: Vec2) {
+        let style = self.style_for_tool(Tool::Text);
+        let mut element = Element::new_text(world, "Text", 20.0, style);
+        element.w = 240.0;
+        element.h = 30.0;
+        self.add_elements(vec![element], "add text");
+        self.tool = Tool::Select;
+    }
+
+    pub fn insert_image_at(&mut self, ctx: &Context, world: Vec2) {
+        self.tool = Tool::Select;
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
+            .pick_file()
+        else {
+            return;
+        };
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.toast_error(format!("Could not read image: {error}"));
+                return;
+            }
+        };
+        let (pixel_width, pixel_height, mime) = match image_info(&bytes) {
+            Ok(info) => info,
+            Err(error) => {
+                self.toast_error(error);
+                return;
+            }
+        };
+        let scale = (600.0 / pixel_width.max(pixel_height) as f32).min(1.0);
+        let size = Vec2::new(
+            (pixel_width as f32 * scale).max(32.0),
+            (pixel_height as f32 * scale).max(32.0),
+        );
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "image".to_owned());
+        let style = self.style_for_tool(Tool::Image);
+        let element = Element::image(
+            world - size * 0.5,
+            size,
+            mime,
+            encode_base64(&bytes),
+            name,
+            style,
+        );
+        if let Err(error) = self.textures.load_bytes(ctx, element.id, &bytes) {
+            self.toast_error(error);
+            return;
+        }
+        self.add_elements(vec![element], "insert image");
+    }
+
+    pub fn erase_ids(&mut self, ids: HashSet<Uuid>) {
+        if ids.is_empty() {
+            return;
+        }
+        let removed = {
+            let Some(session) = &mut self.session else {
+                return;
+            };
+            let removed = session.document.remove_ids(&ids);
+            session.history.record(
+                Command::Remove {
+                    entries: removed.clone(),
+                },
+                "erase",
+                None,
+            );
+            session.selection.retain_existing(&session.document);
+            removed
+        };
+        if !removed.is_empty() {
+            self.mark_dirty();
+        }
+    }
+
+    pub fn cancel_interaction(&mut self) {
+        let interaction = std::mem::take(&mut self.interaction);
+        match interaction {
+            Interaction::Move { originals, .. }
+            | Interaction::Resize { originals, .. }
+            | Interaction::Rotate { originals, .. } => {
+                if let Some(session) = &mut self.session {
+                    for element in originals {
+                        session.document.replace(element);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 

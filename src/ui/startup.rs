@@ -1,7 +1,7 @@
 use crate::app::SideboardApp;
 use crate::ui::theme;
 use crate::ui::{icons, primary_button, secondary_button};
-use egui::{Align2, Context, Layout, RichText};
+use egui::{Context, Layout, RichText};
 
 pub fn show(ctx: &Context, app: &mut SideboardApp, error: &str) {
     let preference = app.preference();

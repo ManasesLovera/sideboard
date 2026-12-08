@@ -1,4 +1,5 @@
 mod app;
+mod tools;
 mod ui;
 
 use tracing_subscriber::EnvFilter;

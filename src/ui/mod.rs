@@ -8,6 +8,7 @@ pub mod sidebar;
 pub mod startup;
 pub mod theme;
 pub mod toast;
+pub mod toolbar;
 pub mod windows;
 
 use egui::{Color32, CornerRadius, Margin, Response, RichText, Stroke, Ui};

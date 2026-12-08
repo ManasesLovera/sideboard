@@ -30,8 +30,8 @@ impl CanvasTheme {
     pub fn light() -> Self {
         Self {
             background: Color32::from_rgb(0xfb, 0xfb, 0xfa),
-            grid: Color32::from_rgb(0xe8, 0xea, 0xee),
-            grid_major: Color32::from_rgb(0xd7, 0xdb, 0xe2),
+            grid: Color32::from_rgb(0xef, 0xf1, 0xf4),
+            grid_major: Color32::from_rgb(0xe4, 0xe7, 0xec),
             selection: Color32::from_rgb(0x4f, 0x46, 0xe5),
             handle_fill: Color32::from_rgb(0xff, 0xff, 0xff),
             marquee_fill: Color32::from_rgba_unmultiplied(0x4f, 0x46, 0xe5, 26),
@@ -45,8 +45,8 @@ impl CanvasTheme {
     pub fn dark() -> Self {
         Self {
             background: Color32::from_rgb(0x15, 0x16, 0x1a),
-            grid: Color32::from_rgb(0x23, 0x25, 0x2b),
-            grid_major: Color32::from_rgb(0x2f, 0x32, 0x3a),
+            grid: Color32::from_rgb(0x1f, 0x21, 0x27),
+            grid_major: Color32::from_rgb(0x29, 0x2c, 0x33),
             selection: Color32::from_rgb(0x81, 0x8c, 0xf8),
             handle_fill: Color32::from_rgb(0x1c, 0x1e, 0x24),
             marquee_fill: Color32::from_rgba_unmultiplied(0x81, 0x8c, 0xf8, 30),

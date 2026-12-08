@@ -68,7 +68,7 @@ impl Camera {
         self.zoom_around(screen_anchor, viewport_center, zoom);
     }
 
-    pub fn visible_world(&self, viewport_center: Vec2, viewport_size: Vec2) -> Rect {
+    pub fn visible_world(&self, viewport_size: Vec2) -> Rect {
         let half = viewport_size * 0.5 / self.zoom;
         Rect {
             min: self.position - half,

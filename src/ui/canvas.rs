@@ -126,6 +126,10 @@ fn handle_zoom(ui: &mut Ui, app: &mut SideboardApp, response: &Response, rect: R
 }
 
 fn handle_input(ui: &mut Ui, app: &mut SideboardApp, response: &Response, rect: Rect) {
+    if app.ui.dialog.is_open() || app.ui.show_settings || app.ui.show_about || app.ui.show_shortcuts
+    {
+        return;
+    }
     let Some(pointer) = ui.input(|input| input.pointer.hover_pos()) else {
         return;
     };

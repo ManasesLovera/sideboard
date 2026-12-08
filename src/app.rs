@@ -1407,9 +1407,14 @@ impl SideboardApp {
     }
 
     pub fn create_scope(&mut self, name: String) -> Option<Uuid> {
+        let name = name.trim();
+        if name.is_empty() {
+            self.toast_error("Scope name cannot be empty.");
+            return None;
+        }
         let id = {
             let repo = self.repo.as_mut()?;
-            let id = repo.workspace_mut().add_scope(name.trim());
+            let id = repo.workspace_mut().add_scope(name);
             if let Err(error) = repo.save_workspace() {
                 tracing::warn!(%error, "could not save new scope");
             }
@@ -1420,6 +1425,10 @@ impl SideboardApp {
     }
 
     pub fn rename_scope(&mut self, id: Uuid, name: String) {
+        if name.trim().is_empty() {
+            self.toast_error("Scope name cannot be empty.");
+            return;
+        }
         if let Some(repo) = &mut self.repo {
             repo.workspace_mut().rename_scope(id, name);
             if let Err(error) = repo.save_workspace() {

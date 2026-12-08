@@ -46,9 +46,10 @@ impl Repository {
         fs::create_dir_all(&root)?;
         fs::create_dir_all(root.join(BOARDS_DIR))?;
         let workspace_path = root.join(WORKSPACE_FILE);
+        let existed = workspace_path.exists();
         let mut notice = None;
 
-        let mut workspace = if workspace_path.exists() {
+        let mut workspace = if existed {
             match load_workspace(&workspace_path) {
                 Ok(workspace) => workspace,
                 Err(StorageError::WorkspaceTooNew { found, supported }) => {
@@ -70,12 +71,13 @@ impl Repository {
         };
         workspace.ensure_valid();
 
+        let had_notice = notice.is_some();
         let mut repository = Self {
             root,
             workspace,
             notice,
         };
-        if repository.workspace.board_count() == 0 {
+        if repository.workspace.board_count() == 0 && (!existed || had_notice) {
             repository.bootstrap_welcome()?;
         } else {
             repository.save_workspace()?;
@@ -491,6 +493,18 @@ mod tests {
         assert_eq!(meta.element_count, 1);
         let loaded = reopened.load_board(document.id).unwrap();
         assert_eq!(loaded.elements.len(), 1);
+    }
+
+    #[test]
+    fn existing_empty_workspace_is_not_rebootstrapped() {
+        let dir = tempdir().unwrap();
+        let mut repo = Repository::open(dir.path()).unwrap();
+        let id = repo.workspace().last_board.unwrap();
+        assert!(repo.delete_board(id).unwrap());
+        assert_eq!(repo.workspace().board_count(), 0);
+        drop(repo);
+        let reopened = Repository::open(dir.path()).unwrap();
+        assert_eq!(reopened.workspace().board_count(), 0);
     }
 
     #[test]

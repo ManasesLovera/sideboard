@@ -9,7 +9,7 @@ use egui::{
 use sideboard_core::geometry::clip_line_to_convex_polygon;
 use sideboard_core::{
     Arrowhead, Camera, Document, Element, ElementKind, FillStyle, FontFamily as CoreFontFamily,
-    Handle, LineStyle, Rgba, Selection, SelectionFrame, Style, TextAlign, Vec2,
+    FontWeight, Handle, LineStyle, Rgba, Selection, SelectionFrame, Style, TextAlign, Vec2,
 };
 
 #[derive(Clone, Debug)]
@@ -455,15 +455,27 @@ fn paint_text(
     });
     let galley = painter.layout_job(job);
     let anchor = to_screen(element.local_to_world(Vec2::ZERO));
+    let bold = element.style.font_weight == FontWeight::Bold;
     painter.add(TextShape {
         pos: anchor,
-        galley,
+        galley: galley.clone(),
         underline: Stroke::NONE,
         fallback_color: color,
         override_text_color: Some(color),
         opacity_factor: element.style.opacity.clamp(0.0, 1.0),
         angle: element.rotation,
     });
+    if bold {
+        painter.add(TextShape {
+            pos: anchor + egui::vec2(0.8, 0.25),
+            galley,
+            underline: Stroke::NONE,
+            fallback_color: color,
+            override_text_color: Some(color),
+            opacity_factor: element.style.opacity.clamp(0.0, 1.0),
+            angle: element.rotation,
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

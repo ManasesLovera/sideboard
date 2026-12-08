@@ -130,8 +130,8 @@ These are deliberate iteration boundaries, not silent fallbacks:
 - **Frames are organizational bounds, not clip regions.** Frame export is not
   implemented yet.
 - **Text on canvas uses the bundled egui fonts.** The `Hand` family falls back to
-  the proportional font; bold weight is preserved in SVG output but not rendered
-  on canvas. Custom font loading is planned.
+  the proportional font; bold weight is approximated on canvas and preserved
+  exactly in SVG output. Custom font loading is planned.
 - **Copy/paste uses an in-app clipboard**, not the system clipboard.
 - **SVG text does not re-wrap automatically.** Explicit line breaks are
   preserved; canvas wrapping is not baked into the SVG.

@@ -203,45 +203,76 @@ fn properties_ui(
 
     section_label(ui, "Style");
     let style = elements[0].style.clone();
-    let mut stroke = to_color(style.stroke);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Stroke").size(11.0));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.color_edit_button_srgba(&mut stroke).changed() {
-                let value = to_rgba(stroke);
-                app.update_selected_style("stroke", "stroke", |style| style.stroke = value);
-            }
-        });
+    let any_fillable = elements.iter().any(|element| element.is_fillable());
+    let any_strokeable = elements.iter().any(|element| !element.is_image());
+    let any_stroke_width = elements
+        .iter()
+        .any(|element| !element.is_text() && !element.is_image());
+    let any_line_style = elements.iter().any(|element| {
+        matches!(
+            element.kind,
+            ElementKind::Rectangle
+                | ElementKind::Ellipse
+                | ElementKind::Diamond
+                | ElementKind::Line { .. }
+                | ElementKind::Arrow { .. }
+                | ElementKind::Freehand { .. }
+        )
     });
-    let mut background = to_color(style.background);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Background").size(11.0));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.color_edit_button_srgba(&mut background).changed() {
-                let value = to_rgba(background);
-                app.update_selected_style("fill", "background", |style| style.background = value);
-            }
-        });
-    });
+    let any_arrow = elements
+        .iter()
+        .any(|element| matches!(element.kind, ElementKind::Arrow { .. }));
+    let any_rectangle = elements
+        .iter()
+        .any(|element| matches!(element.kind, ElementKind::Rectangle));
 
-    let mut fill = style.fill;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Fill").size(11.0));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if fill_combo(ui, &mut fill) {
-                app.update_selected_style("fill", "fill", |style| style.fill = fill);
-            }
+    if any_strokeable {
+        let mut stroke = to_color(style.stroke);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Stroke").size(11.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.color_edit_button_srgba(&mut stroke).changed() {
+                    let value = to_rgba(stroke);
+                    app.update_selected_style("stroke", "stroke", |style| style.stroke = value);
+                }
+            });
         });
-    });
+    }
+    if any_fillable {
+        let mut background = to_color(style.background);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Background").size(11.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.color_edit_button_srgba(&mut background).changed() {
+                    let value = to_rgba(background);
+                    app.update_selected_style("fill", "background", |style| {
+                        style.background = value
+                    });
+                }
+            });
+        });
 
-    let mut stroke_width = style.stroke_width;
-    if ui
-        .add(egui::Slider::new(&mut stroke_width, 0.0..=24.0).text("Stroke width"))
-        .changed()
-    {
-        app.update_selected_style("stroke width", "stroke-width", |style| {
-            style.stroke_width = stroke_width
+        let mut fill = style.fill;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Fill").size(11.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if fill_combo(ui, &mut fill) {
+                    app.update_selected_style("fill", "fill", |style| style.fill = fill);
+                }
+            });
         });
+    }
+
+    if any_stroke_width {
+        let mut stroke_width = style.stroke_width;
+        if ui
+            .add(egui::Slider::new(&mut stroke_width, 0.0..=24.0).text("Stroke width"))
+            .changed()
+        {
+            app.update_selected_style("stroke width", "stroke-width", |style| {
+                style.stroke_width = stroke_width
+            });
+        }
     }
     let mut opacity = style.opacity * 100.0;
     if ui
@@ -255,24 +286,21 @@ fn properties_ui(
         let value = opacity / 100.0;
         app.update_selected_style("opacity", "opacity", |style| style.opacity = value);
     }
-    let mut line_style = style.line_style;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Line").size(11.0));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if line_combo(ui, &mut line_style) {
-                app.update_selected_style("line style", "line-style", |style| {
-                    style.line_style = line_style
-                });
-            }
+    if any_line_style {
+        let mut line_style = style.line_style;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Line").size(11.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if line_combo(ui, &mut line_style) {
+                    app.update_selected_style("line style", "line-style", |style| {
+                        style.line_style = line_style
+                    });
+                }
+            });
         });
-    });
+    }
 
-    if elements.iter().any(|element| {
-        matches!(
-            element.kind,
-            ElementKind::Rectangle | ElementKind::Frame { .. }
-        )
-    }) {
+    if any_rectangle {
         let mut radius = style.corner_radius;
         if ui
             .add(egui::Slider::new(&mut radius, 0.0..=80.0).text("Corner radius"))
@@ -284,7 +312,7 @@ fn properties_ui(
         }
     }
 
-    if elements.iter().any(|element| element.is_linear()) {
+    if any_arrow {
         let mut start = style.arrow_start;
         let mut end = style.arrow_end;
         ui.horizontal(|ui| {

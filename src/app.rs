@@ -97,6 +97,7 @@ pub struct SideboardApp {
     pub tool: Tool,
     pub interaction: Interaction,
     pub text_edit: Option<TextEditState>,
+    board_histories: HashMap<Uuid, History>,
 }
 
 impl SideboardApp {
@@ -118,6 +119,7 @@ impl SideboardApp {
             tool: Tool::Select,
             interaction: Interaction::Idle,
             text_edit: None,
+            board_histories: HashMap::new(),
         };
         let mut notice = None;
         if let Some(repo) = &mut app.repo {
@@ -325,9 +327,21 @@ impl SideboardApp {
             }
         }
 
+        let history = if let Some(previous) = self.session.as_mut() {
+            let previous_id = previous.document.id;
+            let history = std::mem::take(&mut previous.history);
+            self.board_histories.insert(previous_id, history);
+            self.board_histories
+                .remove(&document.id)
+                .unwrap_or_default()
+        } else {
+            self.board_histories
+                .remove(&document.id)
+                .unwrap_or_default()
+        };
         self.session = Some(BoardSession {
             document,
-            history: History::default(),
+            history,
             selection: Selection::new(),
             scope_id,
             dirty: false,
@@ -1448,6 +1462,9 @@ impl SideboardApp {
         }
         if let Some(repo) = &mut self.repo {
             let board_ids = repo.workspace_mut().delete_scope(id);
+            for board_id in &board_ids {
+                self.board_histories.remove(board_id);
+            }
             for board_id in board_ids {
                 if let Err(error) = repo.delete_board(board_id) {
                     tracing::warn!(%error, "could not delete board file");
@@ -1576,6 +1593,7 @@ impl SideboardApp {
         {
             self.close_session();
         }
+        self.board_histories.remove(&id);
         if let Some(repo) = &mut self.repo {
             if let Err(error) = repo.delete_board(id) {
                 self.toast_error(format!("Could not delete whiteboard: {error}"));

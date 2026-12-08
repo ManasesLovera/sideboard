@@ -1,0 +1,54 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sideboard-core",
+    "crates/sideboard-renderer",
+    "crates/sideboard-storage",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1.29", features = ["v4", "serde"] }
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = [
+    "png",
+    "jpeg",
+    "gif",
+    "webp",
+    "bmp",
+] }
+egui = "0.31.1"
+eframe = "0.31.1"
+rfd = "0.15"
+resvg = "0.49"
+
+[package]
+name = "sideboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "A native, local-first infinite canvas workspace"
+
+[dependencies]
+sideboard-core = { path = "crates/sideboard-core" }
+sideboard-renderer = { path = "crates/sideboard-renderer" }
+sideboard-storage = { path = "crates/sideboard-storage" }
+eframe.workspace = true
+egui.workspace = true
+rfd.workspace = true
+uuid.workspace = true
+serde_json.workspace = true
+image.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

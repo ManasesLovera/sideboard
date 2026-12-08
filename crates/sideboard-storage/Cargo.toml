@@ -1,0 +1,18 @@
+[package]
+name = "sideboard-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Local workspace repository and autosave for Sideboard"
+
+[dependencies]
+sideboard-core = { path = "../sideboard-core" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

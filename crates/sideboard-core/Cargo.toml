@@ -1,0 +1,17 @@
+[package]
+name = "sideboard-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Document model, geometry, camera, history, and serialization for Sideboard"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+base64.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

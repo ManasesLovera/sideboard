@@ -1,6 +1,7 @@
 use crate::app::SideboardApp;
 use crate::tools::{Interaction, Tool};
 use crate::ui::{icons, theme, toolbar};
+use egui::PointerButton;
 use egui::epaint::PathStroke;
 use egui::{
     Align2, Color32, Context, CornerRadius, CursorIcon, Key, Margin, Pos2, Rect, Response,
@@ -102,7 +103,7 @@ fn snap_settings(app: &SideboardApp) -> (bool, f32) {
 }
 
 fn handle_zoom(ui: &mut Ui, app: &mut SideboardApp, response: &Response, rect: Rect) {
-    if !response.hovered() {
+    if !response.hovered() || ui.ctx().is_pointer_over_area() {
         return;
     }
     let scroll = ui.input(|input| input.smooth_scroll_delta.y);
@@ -133,9 +134,31 @@ fn handle_input(ui: &mut Ui, app: &mut SideboardApp, response: &Response, rect: 
     let primary_released = ui.input(|input| input.pointer.primary_released());
     let middle_down = ui.input(|input| input.pointer.middle_down());
     let shift = ui.input(|input| input.modifiers.shift);
-    let alt = ui.input(|input| input.modifiers.alt);
     let space = ui.input(|input| input.key_down(Key::Space));
+    let secondary_pressed =
+        ui.input(|input| input.pointer.button_pressed(PointerButton::Secondary));
     let inside = rect.contains(pointer);
+    if app.ui.context_menu.is_some() && primary_pressed {
+        let inside_menu = app
+            .ui
+            .context_menu_rect
+            .is_some_and(|menu| menu.contains(pointer));
+        if !inside_menu {
+            app.ui.context_menu = None;
+            app.ui.context_menu_rect = None;
+        }
+        return;
+    }
+    if primary_pressed && app.text_edit.is_some() {
+        let inside_editor = app
+            .ui
+            .text_editor_rect
+            .is_some_and(|editor| editor.contains(pointer));
+        if inside_editor {
+            return;
+        }
+        app.commit_text_edit();
+    }
     let Some(camera) = app.session.as_ref().map(|session| session.document.camera) else {
         return;
     };
@@ -143,6 +166,48 @@ fn handle_input(ui: &mut Ui, app: &mut SideboardApp, response: &Response, rect: 
     let world = camera.screen_to_world(from_pos2(pointer), center);
     let tolerance = 7.0 / camera.zoom;
     let (snap, grid_size) = snap_settings(app);
+    let over_floating_ui = ui.ctx().is_pointer_over_area();
+    if over_floating_ui && app.interaction.is_idle() {
+        return;
+    }
+
+    if response.double_clicked() {
+        let text_hit = app.session.as_ref().and_then(|session| {
+            hit_testing::topmost_at(&session.document, world, tolerance)
+                .filter(|element| element.is_text() && !element.locked)
+                .map(|element| element.id)
+        });
+        if let Some(id) = text_hit {
+            app.interaction = Interaction::Idle;
+            app.start_text_edit(id);
+            return;
+        }
+    }
+
+    if secondary_pressed && inside && app.interaction.is_idle() {
+        if app.text_edit.is_some() {
+            app.commit_text_edit();
+        }
+        let hit = app
+            .session
+            .as_ref()
+            .and_then(|session| hit_testing::topmost_at(&session.document, world, tolerance))
+            .map(|element| element.id);
+        if let Some(id) = hit {
+            let ids = group_ids(app, id);
+            if let Some(session) = app.session.as_mut() {
+                session.selection.set(ids);
+            }
+        }
+        app.ui.context_menu = Some(crate::app::CanvasContextMenu {
+            screen: pointer,
+            world,
+            element: hit,
+        });
+        app.ui.context_menu_rect = None;
+        app.interaction = Interaction::Idle;
+        return;
+    }
 
     if app.interaction.is_idle()
         && ((primary_pressed && inside && (app.tool == Tool::Hand || space))
@@ -176,7 +241,7 @@ fn handle_input(ui: &mut Ui, app: &mut SideboardApp, response: &Response, rect: 
         begin_press(ui, app, world, pointer, shift, tolerance, snap, grid_size);
     }
     if primary_down && !app.interaction.is_idle() {
-        update_interaction(ui, app, world, pointer, shift, alt, snap, grid_size);
+        update_interaction(app, world, shift, snap, grid_size);
     }
     if primary_released && !app.interaction.is_idle() {
         finish_interaction(ui, app, shift);
@@ -313,21 +378,18 @@ fn begin_press(
 }
 
 fn update_interaction(
-    ui: &mut Ui,
     app: &mut SideboardApp,
     world: Vec2,
-    _pointer: Pos2,
     shift: bool,
-    _alt: bool,
     snap: bool,
     grid_size: f32,
 ) {
     match &mut app.interaction {
         Interaction::Create {
             tool,
-            start,
             current,
             points,
+            ..
         } => {
             let target = if *tool == Tool::Freehand {
                 world
@@ -551,6 +613,9 @@ fn update_cursor(
     space: bool,
 ) {
     if !response.hovered() && app.interaction.is_idle() {
+        return;
+    }
+    if ui.ctx().is_pointer_over_area() && app.interaction.is_idle() {
         return;
     }
     let zoom = app
@@ -1008,8 +1073,13 @@ fn bottom_bar(ui: &mut egui::Ui, app: &mut SideboardApp, rect: Rect, preference:
                         {
                             zoom_by(app, rect, 1.0 / 1.2);
                         }
-                        ui.menu_button(
-                            RichText::new(format!("{:.0}%", zoom * 100.0)).size(11.0),
+                        egui::menu::menu_custom_button(
+                            ui,
+                            egui::Button::new(
+                                RichText::new(format!("{:.0}%", zoom * 100.0)).size(11.0),
+                            )
+                            .frame(false)
+                            .min_size(egui::vec2(42.0, 28.0)),
                             |ui| {
                                 if ui.button("50%").clicked() {
                                     zoom_to(app, rect, 0.5);

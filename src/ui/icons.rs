@@ -33,10 +33,8 @@ pub enum Icon {
     ChevronDown,
     ChevronRight,
     ChevronLeft,
-    More,
     Folder,
     Board,
-    Export,
     Import,
     Trash,
     Lock,
@@ -335,11 +333,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::ChevronDown => path(vec![p(0.24, 0.38), p(0.50, 0.64), p(0.76, 0.38)]),
         Icon::ChevronRight => path(vec![p(0.38, 0.24), p(0.64, 0.50), p(0.38, 0.76)]),
         Icon::ChevronLeft => path(vec![p(0.62, 0.24), p(0.36, 0.50), p(0.62, 0.76)]),
-        Icon::More => {
-            for x in [0.26_f32, 0.50, 0.74] {
-                painter.circle_filled(p(x, 0.50), square * 0.048, color);
-            }
-        }
         Icon::Folder => {
             painter.add(Shape::closed_line(
                 vec![
@@ -358,17 +351,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(p(0.22, 0.34), p(0.56, 0.34));
             line(p(0.22, 0.52), p(0.70, 0.52));
             line(p(0.22, 0.70), p(0.46, 0.70));
-        }
-        Icon::Export => {
-            path(vec![
-                p(0.18, 0.62),
-                p(0.18, 0.84),
-                p(0.82, 0.84),
-                p(0.82, 0.62),
-            ]);
-            line(p(0.50, 0.66), p(0.50, 0.16));
-            line(p(0.50, 0.16), p(0.34, 0.34));
-            line(p(0.50, 0.16), p(0.66, 0.34));
         }
         Icon::Import => {
             path(vec![

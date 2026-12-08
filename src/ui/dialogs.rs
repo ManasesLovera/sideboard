@@ -36,10 +36,6 @@ pub enum Dialog {
         name: String,
         target_scope: Uuid,
     },
-    Message {
-        title: String,
-        message: String,
-    },
 }
 
 impl Dialog {
@@ -239,19 +235,6 @@ pub fn show(ctx: &Context, app: &mut SideboardApp) {
                         Action::Close
                     };
                 }
-            });
-        }
-        Dialog::Message { title, message } => {
-            let title = title.clone();
-            let message = message.clone();
-            draw_dialog(ctx, &title, &mut action, |ui, action| {
-                ui.label(message);
-                ui.add_space(14_f32);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if primary_button(ui, "OK").clicked() {
-                        *action = Action::Close;
-                    }
-                });
             });
         }
     }

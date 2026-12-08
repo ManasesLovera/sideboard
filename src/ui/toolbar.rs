@@ -54,6 +54,9 @@ pub fn show_top(ctx: &Context, app: &mut SideboardApp, canvas: Rect, preference:
                             };
                             let response = response.on_hover_text(tooltip);
                             if response.clicked() && enabled {
+                                if app.text_edit.is_some() {
+                                    app.commit_text_edit();
+                                }
                                 app.tool = *tool;
                             }
                         }

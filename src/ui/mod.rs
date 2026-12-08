@@ -1,11 +1,14 @@
 pub mod canvas;
+pub mod context_menu;
 pub mod dashboard;
 pub mod dialogs;
 pub mod header;
 pub mod icons;
 pub mod main;
+pub mod properties;
 pub mod sidebar;
 pub mod startup;
+pub mod text_editor;
 pub mod theme;
 pub mod toast;
 pub mod toolbar;
@@ -63,14 +66,6 @@ pub fn section_label(ui: &mut Ui, text: &str) {
     );
 }
 
-pub fn muted(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(
-        RichText::new(text.into())
-            .size(11.5)
-            .color(theme::text_muted_from_ui(ui)),
-    );
-}
-
 pub fn badge(ui: &mut Ui, text: impl Into<String>, fill: Color32, color: Color32) {
     egui::Frame::NONE
         .fill(fill)
@@ -79,18 +74,4 @@ pub fn badge(ui: &mut Ui, text: impl Into<String>, fill: Color32, color: Color32
         .show(ui, |ui| {
             ui.label(RichText::new(text.into()).size(10.0).color(color));
         });
-}
-
-pub fn card_frame(ui: &Ui) -> egui::Frame {
-    egui::Frame::NONE
-        .fill(ui.visuals().faint_bg_color)
-        .stroke(Stroke::new(1.0_f32, theme::border_from_ui(ui)))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(14))
-}
-
-pub fn close_button(ui: &mut Ui) -> bool {
-    icons::icon_button(ui, icons::Icon::Close, 26.0, false, true)
-        .on_hover_text("Close")
-        .clicked()
 }

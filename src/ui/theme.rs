@@ -16,14 +16,6 @@ pub fn text_muted_from_ui(ui: &egui::Ui) -> Color32 {
     }
 }
 
-pub fn border_from_ui(ui: &egui::Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        Color32::from_rgb(0x2c, 0x30, 0x38)
-    } else {
-        Color32::from_rgb(0xe5, 0xe7, 0xeb)
-    }
-}
-
 pub fn is_dark(preference: ThemePreference) -> bool {
     matches!(preference, ThemePreference::Dark)
 }

@@ -650,8 +650,11 @@ fn board_row(
 
 fn more_menu(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
     ui.scope(|ui| {
-        ui.style_mut().visuals.button_frame = false;
         ui.spacing_mut().button_padding = egui::vec2(4.0, 2.0);
-        ui.menu_button(RichText::new("⋯").size(16.0), add_contents);
+        egui::menu::menu_custom_button(
+            ui,
+            egui::Button::new(RichText::new("⋯").size(16.0)).frame(false),
+            add_contents,
+        );
     });
 }

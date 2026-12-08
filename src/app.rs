@@ -5,8 +5,8 @@ use crate::ui::theme;
 use eframe::CreationContext;
 use egui::{Context, Key, KeyboardShortcut, Modifiers};
 use sideboard_core::{
-    Arrowhead, Command, Document, Element, FillStyle, History, MergeKey, Rgba, Selection, Style,
-    Vec2,
+    Arrowhead, Camera, Command, Document, Element, ElementKind, FillStyle, History, MergeKey, Rgba,
+    Selection, Style, Vec2,
 };
 use sideboard_renderer::{TextureStore, encode_base64, image_info};
 use sideboard_storage::{Autosave, Repository, ThemePreference};
@@ -21,6 +21,16 @@ pub struct BoardSession {
     pub scope_id: Uuid,
     pub dirty: bool,
     pub last_saved: Instant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlignKind {
+    Left,
+    HorizontalCenter,
+    Right,
+    Top,
+    VerticalCenter,
+    Bottom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,11 +54,29 @@ pub struct Toast {
     pub created: Instant,
 }
 
+#[derive(Clone)]
+pub struct CanvasContextMenu {
+    pub screen: egui::Pos2,
+    pub world: Vec2,
+    pub element: Option<Uuid>,
+}
+
+pub struct TextEditState {
+    pub id: Uuid,
+    pub buffer: String,
+    pub before: Element,
+    pub request_focus: bool,
+    pub is_new: bool,
+}
+
 #[derive(Default)]
 pub struct UiState {
     pub search: String,
     pub canvas_rect: Option<egui::Rect>,
     pub toolbar_width: f32,
+    pub text_editor_rect: Option<egui::Rect>,
+    pub context_menu: Option<CanvasContextMenu>,
+    pub context_menu_rect: Option<egui::Rect>,
     pub dialog: Dialog,
     pub show_settings: bool,
     pub show_about: bool,
@@ -68,6 +96,7 @@ pub struct SideboardApp {
     pub clipboard: Vec<Element>,
     pub tool: Tool,
     pub interaction: Interaction,
+    pub text_edit: Option<TextEditState>,
 }
 
 impl SideboardApp {
@@ -88,6 +117,7 @@ impl SideboardApp {
             clipboard: Vec::new(),
             tool: Tool::Select,
             interaction: Interaction::Idle,
+            text_edit: None,
         };
         let mut notice = None;
         if let Some(repo) = &mut app.repo {
@@ -332,6 +362,9 @@ impl SideboardApp {
     }
 
     pub fn flush_current(&mut self) -> bool {
+        if self.text_edit.is_some() {
+            self.commit_text_edit();
+        }
         if self.session.as_ref().is_some_and(|session| session.dirty) {
             self.save_now()
         } else {
@@ -340,6 +373,9 @@ impl SideboardApp {
     }
 
     pub fn save_now(&mut self) -> bool {
+        if self.text_edit.is_some() {
+            self.commit_text_edit();
+        }
         let result = {
             let Some(session) = self.session.as_mut() else {
                 return true;
@@ -374,7 +410,7 @@ impl SideboardApp {
     }
 
     fn autosave_tick(&mut self, ctx: &Context) {
-        if !self.interaction.is_idle() {
+        if !self.interaction.is_idle() || self.text_edit.is_some() {
             ctx.request_repaint_after(Duration::from_millis(150));
             return;
         }
@@ -394,6 +430,10 @@ impl SideboardApp {
         if ctx.input_mut(|input| input.consume_shortcut(&command_s)) {
             self.save_now();
         }
+        let export_shortcut = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+        if ctx.input_mut(|input| input.consume_shortcut(&export_shortcut)) {
+            self.export_json();
+        }
 
         let escape = ctx.input(|input| input.key_pressed(Key::Escape));
         if escape {
@@ -405,6 +445,11 @@ impl SideboardApp {
                 self.ui.show_about = false;
             } else if self.ui.show_shortcuts {
                 self.ui.show_shortcuts = false;
+            } else if self.ui.context_menu.is_some() {
+                self.ui.context_menu = None;
+                self.ui.context_menu_rect = None;
+            } else if self.text_edit.is_some() {
+                self.cancel_text_edit();
             } else if !self.interaction.is_idle() {
                 self.cancel_interaction();
             } else if self
@@ -423,7 +468,8 @@ impl SideboardApp {
         let modal = self.ui.dialog.is_open()
             || self.ui.show_settings
             || self.ui.show_about
-            || self.ui.show_shortcuts;
+            || self.ui.show_shortcuts
+            || self.ui.context_menu.is_some();
         if modal || ctx.wants_keyboard_input() {
             return;
         }
@@ -845,11 +891,13 @@ impl SideboardApp {
 
     pub fn create_text_at(&mut self, world: Vec2) {
         let style = self.style_for_tool(Tool::Text);
-        let mut element = Element::new_text(world, "Text", 20.0, style);
+        let mut element = Element::new_text(world, "", 20.0, style);
         element.w = 240.0;
         element.h = 30.0;
+        let id = element.id;
         self.add_elements(vec![element], "add text");
         self.tool = Tool::Select;
+        self.start_new_text_edit(id);
     }
 
     pub fn insert_image_at(&mut self, ctx: &Context, world: Vec2) {
@@ -897,6 +945,405 @@ impl SideboardApp {
             return;
         }
         self.add_elements(vec![element], "insert image");
+    }
+
+    pub fn update_single_geometry(
+        &mut self,
+        id: Uuid,
+        position: Option<Vec2>,
+        size: Option<Vec2>,
+        rotation: Option<f32>,
+    ) {
+        let Some(before) = self
+            .session
+            .as_ref()
+            .and_then(|session| session.document.find(id).cloned())
+        else {
+            return;
+        };
+        let mut after = before.clone();
+        if let Some(position) = position {
+            after.set_pos(position);
+        }
+        if let Some(size) = size {
+            let old = after.size();
+            after.set_size(size);
+            after.scale_points(old, after.size());
+        }
+        if let Some(rotation) = rotation {
+            after.set_rotation(rotation);
+        }
+        if before == after {
+            return;
+        }
+        if let Some(session) = &mut self.session {
+            session.document.replace(after.clone());
+        }
+        self.record_replace(
+            vec![before],
+            vec![after],
+            "geometry",
+            Some(MergeKey {
+                id,
+                field: "geometry",
+            }),
+        );
+    }
+
+    pub fn update_selected_style(
+        &mut self,
+        label: &'static str,
+        field: &'static str,
+        update: impl Fn(&mut Style),
+    ) {
+        let before = self.selected_elements();
+        if before.is_empty() {
+            return;
+        }
+        let after: Vec<Element> = before
+            .iter()
+            .cloned()
+            .map(|mut element| {
+                update(&mut element.style);
+                element
+            })
+            .collect();
+        if before == after {
+            return;
+        }
+        if let Some(session) = &mut self.session {
+            for element in &after {
+                session.document.replace(element.clone());
+            }
+        }
+        let merge = before.first().map(|element| MergeKey {
+            id: element.id,
+            field,
+        });
+        self.record_replace(before, after, label, merge);
+    }
+
+    pub fn update_frame_name(&mut self, id: Uuid, name: String) {
+        let Some(before) = self
+            .session
+            .as_ref()
+            .and_then(|session| session.document.find(id).cloned())
+        else {
+            return;
+        };
+        let mut after = before.clone();
+        if let ElementKind::Frame { name: frame_name } = &mut after.kind {
+            *frame_name = name;
+        } else {
+            return;
+        }
+        if before == after {
+            return;
+        }
+        if let Some(session) = &mut self.session {
+            session.document.replace(after.clone());
+        }
+        self.record_replace(
+            vec![before],
+            vec![after],
+            "frame name",
+            Some(MergeKey {
+                id,
+                field: "frame-name",
+            }),
+        );
+    }
+
+    pub fn align_selection(&mut self, kind: AlignKind) {
+        let before = self.selected_elements();
+        if before.len() < 2 {
+            return;
+        }
+        let Some(bounds) = before
+            .iter()
+            .map(|element| element.axis_aligned_bounds())
+            .reduce(|a, b| a.union(b))
+        else {
+            return;
+        };
+        let after: Vec<Element> = before
+            .iter()
+            .cloned()
+            .map(|mut element| {
+                if element.locked {
+                    return element;
+                }
+                let bounds_of_element = element.axis_aligned_bounds();
+                let delta = match kind {
+                    AlignKind::Left => Vec2::new(bounds.min.x - bounds_of_element.min.x, 0.0),
+                    AlignKind::HorizontalCenter => {
+                        Vec2::new(bounds.center().x - bounds_of_element.center().x, 0.0)
+                    }
+                    AlignKind::Right => Vec2::new(bounds.max.x - bounds_of_element.max.x, 0.0),
+                    AlignKind::Top => Vec2::new(0.0, bounds.min.y - bounds_of_element.min.y),
+                    AlignKind::VerticalCenter => {
+                        Vec2::new(0.0, bounds.center().y - bounds_of_element.center().y)
+                    }
+                    AlignKind::Bottom => Vec2::new(0.0, bounds.max.y - bounds_of_element.max.y),
+                };
+                element.translate(delta);
+                element
+            })
+            .collect();
+        if before == after {
+            return;
+        }
+        if let Some(session) = &mut self.session {
+            for element in &after {
+                session.document.replace(element.clone());
+            }
+        }
+        self.record_replace(before, after, "align", None);
+    }
+
+    pub fn fit_camera_to_content(&mut self, viewport_size: Vec2) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        match session.document.content_bounds() {
+            Some(bounds) => {
+                session.document.camera = Camera::fit(bounds, viewport_size, 80.0);
+            }
+            None => {
+                session.document.camera = Camera::new(Vec2::ZERO, 1.0);
+            }
+        }
+        self.mark_dirty();
+    }
+
+    pub fn start_text_edit(&mut self, id: Uuid) {
+        let Some(element) = self
+            .session
+            .as_ref()
+            .and_then(|session| session.document.find(id).cloned())
+        else {
+            return;
+        };
+        if !element.is_text() || element.locked {
+            return;
+        }
+        let buffer = element.text().unwrap_or_default().to_owned();
+        if let Some(session) = &mut self.session {
+            session.selection.set([id]);
+        }
+        self.tool = Tool::Select;
+        self.text_edit = Some(TextEditState {
+            id,
+            buffer,
+            before: element,
+            request_focus: true,
+            is_new: false,
+        });
+    }
+
+    pub fn start_new_text_edit(&mut self, id: Uuid) {
+        let Some(element) = self
+            .session
+            .as_ref()
+            .and_then(|session| session.document.find(id).cloned())
+        else {
+            return;
+        };
+        if let Some(session) = &mut self.session {
+            session.selection.set([id]);
+        }
+        self.tool = Tool::Select;
+        self.text_edit = Some(TextEditState {
+            id,
+            buffer: String::new(),
+            before: element,
+            request_focus: true,
+            is_new: true,
+        });
+    }
+
+    pub fn commit_text_edit(&mut self) {
+        let Some(state) = self.text_edit.take() else {
+            return;
+        };
+        let buffer = state.buffer.trim_end().to_owned();
+        if buffer.trim().is_empty() {
+            self.erase_ids(HashSet::from([state.id]));
+            return;
+        }
+        let Some(mut after) = self
+            .session
+            .as_ref()
+            .and_then(|session| session.document.find(state.id).cloned())
+        else {
+            return;
+        };
+        if after.text_mut().is_none() {
+            return;
+        }
+        if let Some(text) = after.text_mut() {
+            *text = buffer.clone();
+        }
+        let line_count = buffer.lines().count().max(1) as f32;
+        after.h = (after.style.font_size * 1.3 * line_count).max(after.style.font_size * 1.3);
+        if let Some(session) = &mut self.session {
+            session.document.replace(after.clone());
+        }
+        self.record_replace(vec![state.before], vec![after], "edit text", None);
+    }
+
+    pub fn cancel_text_edit(&mut self) {
+        let Some(state) = self.text_edit.take() else {
+            return;
+        };
+        if state.is_new {
+            self.erase_ids(HashSet::from([state.id]));
+            return;
+        }
+        if let Some(session) = &mut self.session {
+            session.document.replace(state.before);
+        }
+    }
+
+    pub fn export_json(&mut self) {
+        if self.text_edit.is_some() {
+            self.commit_text_edit();
+        }
+        let Some(document) = self
+            .session
+            .as_ref()
+            .map(|session| session.document.clone())
+        else {
+            return;
+        };
+        let file_name = format!("{}.sideboard.json", safe_file_stem(&document.name));
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Sideboard JSON", &["json"])
+            .set_file_name(file_name)
+            .save_file()
+        else {
+            return;
+        };
+        let result = self
+            .repo
+            .as_ref()
+            .map(|repo| repo.export_json(&document, &path));
+        match result {
+            Some(Ok(())) => self.toast(ToastKind::Success, format!("Exported {}", path.display())),
+            Some(Err(error)) => self.toast_error(format!("Could not export JSON: {error}")),
+            None => {}
+        }
+    }
+
+    pub fn export_png(&mut self) {
+        if self.text_edit.is_some() {
+            self.commit_text_edit();
+        }
+        let Some(document) = self
+            .session
+            .as_ref()
+            .map(|session| session.document.clone())
+        else {
+            return;
+        };
+        let file_name = format!("{}.png", safe_file_stem(&document.name));
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("PNG image", &["png"])
+            .set_file_name(file_name)
+            .save_file()
+        else {
+            return;
+        };
+        let max_world = document
+            .content_bounds()
+            .map(|bounds| bounds.width().max(bounds.height()))
+            .unwrap_or(800.0);
+        let scale = (6000.0 / (max_world + 128.0)).clamp(1.0, 2.0);
+        let options = self.svg_options(scale);
+        match sideboard_renderer::export_png(&document, &options, &path) {
+            Ok(()) => self.toast(ToastKind::Success, format!("Exported {}", path.display())),
+            Err(error) => self.toast_error(format!("Could not export PNG: {error}")),
+        }
+    }
+
+    pub fn export_svg(&mut self) {
+        if self.text_edit.is_some() {
+            self.commit_text_edit();
+        }
+        let Some(document) = self
+            .session
+            .as_ref()
+            .map(|session| session.document.clone())
+        else {
+            return;
+        };
+        let file_name = format!("{}.svg", safe_file_stem(&document.name));
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("SVG image", &["svg"])
+            .set_file_name(file_name)
+            .save_file()
+        else {
+            return;
+        };
+        let options = self.svg_options(1.0);
+        let svg = sideboard_core::svg::to_svg(&document, &options);
+        match std::fs::write(&path, svg) {
+            Ok(()) => self.toast(ToastKind::Success, format!("Exported {}", path.display())),
+            Err(error) => self.toast_error(format!("Could not export SVG: {error}")),
+        }
+    }
+
+    pub fn import_json(&mut self, ctx: &Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Sideboard JSON", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
+        let imported = self.repo.as_ref().map(|repo| repo.import_json(&path));
+        let document = match imported {
+            Some(Ok(document)) => document,
+            Some(Err(error)) => {
+                self.toast_error(format!("Could not import JSON: {error}"));
+                return;
+            }
+            None => return,
+        };
+        let Some(scope_id) = self.default_scope_id() else {
+            return;
+        };
+        let result = self
+            .repo
+            .as_mut()
+            .map(|repo| repo.import_document(document, scope_id));
+        match result {
+            Some(Ok(document)) => {
+                self.open_board(ctx, document.id);
+                self.toast(ToastKind::Success, "Imported whiteboard");
+            }
+            Some(Err(error)) => self.toast_error(format!("Could not import whiteboard: {error}")),
+            None => {}
+        }
+    }
+
+    pub fn insert_image_dialog(&mut self, ctx: &Context) {
+        let Some(camera) = self.session.as_ref().map(|session| session.document.camera) else {
+            return;
+        };
+        self.insert_image_at(ctx, camera.position);
+    }
+
+    fn svg_options(&self, scale: f32) -> sideboard_core::SvgOptions {
+        let background = if self.dark() {
+            Rgba::rgb(0x15, 0x16, 0x1a)
+        } else {
+            Rgba::rgb(0xfb, 0xfb, 0xfa)
+        };
+        sideboard_core::SvgOptions {
+            padding: 64.0,
+            background: Some(background),
+            scale,
+        }
     }
 
     pub fn erase_ids(&mut self, ids: HashSet<Uuid>) {
@@ -1162,6 +1609,9 @@ impl SideboardApp {
 impl eframe::App for SideboardApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.apply_theme_if_needed(ctx);
+        if self.show_dashboard && self.text_edit.is_some() {
+            self.commit_text_edit();
+        }
         if let Some(error) = self.startup_error.clone() {
             ui::startup::show(ctx, self, &error);
             return;
@@ -1170,6 +1620,9 @@ impl eframe::App for SideboardApp {
         ui::sidebar::show(ctx, self);
         ui::header::show(ctx, self);
         ui::main::show(ctx, self);
+        ui::properties::show(ctx, self);
+        ui::text_editor::show(ctx, self);
+        ui::context_menu::show(ctx, self);
         ui::dialogs::show(ctx, self);
         ui::windows::show(ctx, self);
         ui::toast::show(ctx, self);
@@ -1177,8 +1630,33 @@ impl eframe::App for SideboardApp {
     }
 }
 
+fn safe_file_stem(name: &str) -> String {
+    let mut stem: String = name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while stem.contains("--") {
+        stem = stem.replace("--", "-");
+    }
+    let stem = stem.trim_matches('-').to_owned();
+    if stem.is_empty() {
+        "whiteboard".to_owned()
+    } else {
+        stem
+    }
+}
+
 impl Drop for SideboardApp {
     fn drop(&mut self) {
+        if self.text_edit.is_some() {
+            self.commit_text_edit();
+        }
         if let (Some(repo), Some(session)) = (&mut self.repo, &mut self.session) {
             if session.dirty {
                 session.document.touch();

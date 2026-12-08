@@ -139,8 +139,4 @@ impl Interaction {
     pub fn is_idle(&self) -> bool {
         matches!(self, Interaction::Idle)
     }
-
-    pub fn is_creating(&self) -> bool {
-        matches!(self, Interaction::Create { .. })
-    }
 }

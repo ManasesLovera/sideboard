@@ -133,6 +133,32 @@ pub fn show(ctx: &Context, app: &mut SideboardApp) {
                                 name: "Untitled".to_owned(),
                             };
                         }
+                        ui.menu_button(RichText::new("Export").size(12.0), |ui| {
+                            if ui.button("Export JSON…").clicked() {
+                                app.export_json();
+                                ui.close_menu();
+                            }
+                            if ui.button("Export PNG…").clicked() {
+                                app.export_png();
+                                ui.close_menu();
+                            }
+                            if ui.button("Export SVG…").clicked() {
+                                app.export_svg();
+                                ui.close_menu();
+                            }
+                            ui.separator();
+                            if ui.button("Import JSON…").clicked() {
+                                app.import_json(ui.ctx());
+                                ui.close_menu();
+                            }
+                            if ui.button("Insert image…").clicked() {
+                                app.insert_image_dialog(ui.ctx());
+                                ui.close_menu();
+                            }
+                            ui.separator();
+                            ui.add_enabled(false, egui::Button::new("Export frame…"))
+                                .on_disabled_hover_text("Planned for a later iteration");
+                        });
                         let _ = board_id;
                     }
                 });

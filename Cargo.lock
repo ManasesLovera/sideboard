@@ -3055,6 +3055,7 @@ dependencies = [
  "resvg",
  "sideboard-core",
  "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]

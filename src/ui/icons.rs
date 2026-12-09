@@ -158,11 +158,22 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             ));
         }
         Icon::Hand => {
-            stroke_rect(Rect::from_min_max(p(0.30, 0.34), p(0.72, 0.86)), 3);
-            line(p(0.38, 0.34), p(0.38, 0.18));
-            line(p(0.50, 0.34), p(0.50, 0.14));
-            line(p(0.62, 0.34), p(0.62, 0.18));
-            line(p(0.30, 0.48), p(0.16, 0.38));
+            path(vec![
+                p(0.37, 0.44),
+                p(0.35, 0.62),
+                p(0.40, 0.75),
+                p(0.52, 0.83),
+                p(0.67, 0.82),
+                p(0.78, 0.72),
+                p(0.81, 0.58),
+                p(0.81, 0.44),
+            ]);
+            for (x, top) in [(0.43, 0.21), (0.57, 0.14), (0.71, 0.22)] {
+                line(p(x, top), p(x, 0.44));
+                painter.circle_filled(p(x, top), width * 0.5, color);
+            }
+            path(vec![p(0.36, 0.56), p(0.26, 0.52), p(0.19, 0.40)]);
+            painter.circle_filled(p(0.19, 0.40), width * 0.5, color);
         }
         Icon::Rectangle => {
             stroke_rect(Rect::from_min_max(p(0.14, 0.20), p(0.86, 0.80)), 3);
